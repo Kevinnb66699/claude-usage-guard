@@ -33,8 +33,9 @@ function memoryStore(on: Ctx[1], entries: Record<string, unknown>) {
 // One session on the desktop app, with the engine underneath played by the test.
 async function start([$, on]: Ctx, opts: { config?: object; surfaces?: ('desktop' | 'terminal')[] } = {}) {
   const world = {
-    // Which option the user picks: 0 go on, 1 not this session again, 2 stop; undefined dismisses.
-    pick: 0 as number | undefined,
+    // Which option the user picks: 0 go on, 1 not this session again, 2 stop; undefined
+    // dismisses; 'away' never answers.
+    pick: 0 as number | 'away' | undefined,
     asked: 0,
     ran: 0,
     labels: [] as string[],
@@ -58,6 +59,7 @@ async function start([$, on]: Ctx, opts: { config?: object; surfaces?: ('desktop
     const question = e.questions[0]
     world.labels = question?.options.map(o => o.label) ?? []
     world.question = question?.question ?? ''
+    if (world.pick === 'away') return new Promise<never>(() => {})
     if (question === undefined || world.pick === undefined) {
       return { deny: 'The user dismissed the question.' }
     }
@@ -102,6 +104,18 @@ test('stop refuses the call', async ($, on) => {
   const result = await bash()
   expect(world).toMatchObject({ asked: 1, ran: 0 })
   expect(JSON.stringify(result)).toContain('暂停')
+})
+
+test('an unanswered question lets the held call run once the week resets', async ($, on) => {
+  const { world, usage, clock, bash } = await start([$, on])
+  world.pick = 'away'
+  usage(95, NOW + 90_000) // the week resets a minute and a half from now
+  const held = bash()
+  await clock.advance(60_000)
+  expect(world).toMatchObject({ asked: 1, ran: 0 }) // still held
+  await clock.advance(60_000)
+  await held
+  expect(world).toMatchObject({ asked: 1, ran: 1 }) // ran, with nothing sent to Claude
 })
 
 test('a dismissed question counts as stop', async ($, on) => {

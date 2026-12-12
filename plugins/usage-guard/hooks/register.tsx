@@ -10,9 +10,7 @@ const UTILIZATION = 'anthropic-ratelimit-unified-7d-utilization'
 const RESET = 'anthropic-ratelimit-unified-7d-reset'
 const ALWAYS = '本会话不再拦'
 const STOP = '停止'
-// Sent to the session when the week resets while a question is still unanswered.
-const RESUME = '本周额度已重置，请继续刚才因用量提醒暂停的任务。'
-const CHECK_EVERY = 60_000
+const CHECK_EVERY = 60_000 // how often an unanswered question checks whether the week has reset
 
 type Releases = Record<string, Release>
 type Tone = 'success' | 'warning' | 'error' | 'suggestion' | 'subtle'
@@ -145,7 +143,7 @@ export const register: Register = on => {
   let mainTurn: string | undefined
   let asking: Promise<boolean> | undefined // parallel tool calls share one question
   let askingUntil: number | undefined // when the week the open question is about resets
-  let isResumed = false // the timer ended the turn because the week reset
+  let releaseHeld: (() => void) | undefined // lets the held calls run once the week resets
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -154,15 +152,12 @@ export const register: Register = on => {
       argumentHint: '[threshold <N>]',
       immediate: true,
     })
-    // Once a minute: when a question has waited past the weekly reset, end that turn
-    // (which closes the question) and tell Claude to carry on.
+    // Once a minute: when a question has waited past the weekly reset, let the held calls
+    // run as if the user had said go on. Nothing is added to the conversation.
     $.clock.every(CHECK_EVERY, () => {
       void (async () => {
-        if (asking === undefined || askingUntil === undefined || mainTurn === undefined) return
-        if ((await $.clock.now()) < askingUntil) return
-        isResumed = true
-        await $.turn.abort({ turnId: mainTurn })
-        await $.prompt.submit({ text: RESUME })
+        if (releaseHeld === undefined || askingUntil === undefined) return
+        if ((await $.clock.now()) >= askingUntil) releaseHeld()
       })().catch(() => undefined)
     })
     return next(e)
@@ -212,15 +207,18 @@ export const register: Register = on => {
     if (release && usage.utilization < release.until && now < release.expires) return next(e)
 
     if (asking === undefined) {
-      isResumed = false
       askingUntil = usage.resetsAt
-      asking = askToGoOn($, usage, config).finally(() => {
+      const weekReset = new Promise<boolean>(resolve => {
+        releaseHeld = () => resolve(true)
+      })
+      // Whichever comes first: the user's answer, or the week resetting.
+      asking = Promise.race([askToGoOn($, usage, config), weekReset]).finally(() => {
         asking = undefined
         askingUntil = undefined
+        releaseHeld = undefined
       })
     }
     if (await asking) return next(e)
-    if (isResumed) return { deny: '本周额度已重置，这次调用被取消了；下一条消息会让你继续。' }
     if (mainTurn !== undefined) await $.turn.abort({ turnId: mainTurn }).catch(() => undefined)
     return { deny: '用户因本周用量接近上限暂停了这次操作。请停下，等用户的下一条消息。' }
   }).catch(($, e, next) => next(e)) // if the guard itself breaks, let the call through
