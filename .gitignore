@@ -1,0 +1,4 @@
+.DS_Store
+# Written by Claude Code for editors when it loads the mod
+plugins/usage-guard/.claude-plugin/types/
+plugins/usage-guard/tsconfig.json

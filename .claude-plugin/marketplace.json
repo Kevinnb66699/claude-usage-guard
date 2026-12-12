@@ -1,0 +1,14 @@
+{
+  "name": "claude-usage-guard",
+  "description": "Claude Code 周用量守卫：用量到达阈值后，下一次工具调用前先问你",
+  "owner": {
+    "name": "Kevinnb66699"
+  },
+  "plugins": [
+    {
+      "name": "usage-guard",
+      "source": "./plugins/usage-guard",
+      "description": "周用量到达阈值后，在下一次工具调用前先问你；面板里看用量、改阈值和白名单"
+    }
+  ]
+}

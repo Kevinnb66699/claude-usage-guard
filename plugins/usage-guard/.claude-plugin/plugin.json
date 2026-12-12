@@ -1,0 +1,9 @@
+{
+  "name": "usage-guard",
+  "version": "0.2.0",
+  "description": "周用量到达阈值后，在下一次工具调用前先问你；面板里看用量、改阈值和白名单",
+  "author": { "name": "Kevinnb66699" },
+  "repository": "https://github.com/Kevinnb66699/claude-usage-guard",
+  "keywords": ["usage", "rate-limit", "weekly-limit", "mod"],
+  "types": "./types/index.d.ts"
+}
