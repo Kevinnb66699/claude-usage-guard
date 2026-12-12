@@ -72,3 +72,7 @@ claude plugin validate plugins/usage-guard
 ```bash
 claude plugin test plugins/usage-guard
 ```
+
+## 许可证
+
+[MIT](LICENSE)
