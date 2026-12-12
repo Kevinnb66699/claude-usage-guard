@@ -38,6 +38,7 @@ async function start([$, on]: Ctx, opts: { config?: object; surfaces?: ('desktop
     asked: 0,
     ran: 0,
     labels: [] as string[],
+    question: '',
   }
   const store = memoryStore(on, opts.config ? { config: opts.config } : {})
   const clock = mock.clock(on, { now: NOW })
@@ -56,6 +57,7 @@ async function start([$, on]: Ctx, opts: { config?: object; surfaces?: ('desktop
     world.asked += 1
     const question = e.questions[0]
     world.labels = question?.options.map(o => o.label) ?? []
+    world.question = question?.question ?? ''
     if (question === undefined || world.pick === undefined) {
       return { deny: 'The user dismissed the question.' }
     }
@@ -65,7 +67,8 @@ async function start([$, on]: Ctx, opts: { config?: object; surfaces?: ('desktop
   // The desktop app drives Claude Code through the SDK: no surface at start, not interactive.
   await $.session.start({ cwd: ROOT, surface: null, isInteractive: false })
   // The weekly usage as the last model response reported it.
-  const usage = (utilization: number) => store.put('usage', { utilization, resetsAt: RESETS_AT, at: NOW })
+  const usage = (utilization: number, resetsAt = RESETS_AT) =>
+    store.put('usage', { utilization, resetsAt, at: NOW })
   const bash = () => $.tool.call({ tool: 'Bash', command: 'ls' })
   return { world, clock, usage, bash }
 }
@@ -82,6 +85,9 @@ test('at the threshold it asks; going on frees the session for one step', async 
   usage(91)
   await bash()
   expect(world.labels).toEqual([GO_ON_96, '本会话不再拦', '停止'])
+  expect(world.question).toContain('本周用量 91%，已到阈值 90%')
+  expect(world.question).toContain('额度重置后会自动继续')
+  expect(world.question.endsWith('要继续吗？')).toBe(true)
   await bash()
   expect(world).toMatchObject({ asked: 1, ran: 2 })
   usage(96)
@@ -138,9 +144,8 @@ test('a run that draws nowhere (claude -p, an SDK app) is left alone', async ($,
 })
 
 test('usage from a week that has reset is not acted on', async ($, on) => {
-  const { world, usage, clock, bash } = await start([$, on])
-  usage(99)
-  await clock.set(RESETS_AT + 1)
+  const { world, usage, bash } = await start([$, on])
+  usage(99, NOW - 1) // the week this reading belongs to has already reset
   await bash()
   expect(world).toMatchObject({ asked: 0, ran: 1 })
 })
