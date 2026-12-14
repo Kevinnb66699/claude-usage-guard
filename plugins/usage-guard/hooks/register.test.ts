@@ -72,7 +72,9 @@ async function start([$, on]: Ctx, opts: { config?: object; surfaces?: ('desktop
   const usage = (utilization: number, resetsAt = RESETS_AT) =>
     store.put('usage', { utilization, resetsAt, at: NOW })
   const bash = () => $.tool.call({ tool: 'Bash', command: 'ls' })
-  return { world, clock, usage, bash }
+  // The shared settings, as another session (or the user's command) might write them.
+  const settings = (config: object) => store.put('config', config)
+  return { world, clock, usage, bash, settings }
 }
 
 test('below the threshold a tool call runs without a question', async ($, on) => {
@@ -116,6 +118,26 @@ test('an unanswered question lets the held call run once the week resets', async
   await clock.advance(60_000)
   await held
   expect(world).toMatchObject({ asked: 1, ran: 1 }) // ran, with nothing sent to Claude
+})
+
+test('a guard that is turned off never asks', async ($, on) => {
+  const { world, usage, bash } = await start([$, on], { config: { enabled: false } })
+  usage(99)
+  await bash()
+  expect(world).toMatchObject({ asked: 0, ran: 1 })
+})
+
+test('turning the guard off in another session lets a held call go ahead within a minute', async ($, on) => {
+  const { world, usage, clock, bash, settings } = await start([$, on])
+  world.pick = 'away'
+  usage(95)
+  const held = bash()
+  await clock.advance(30_000)
+  expect(world).toMatchObject({ asked: 1, ran: 0 })
+  settings({ enabled: false })
+  await clock.advance(30_000)
+  await held
+  expect(world).toMatchObject({ asked: 1, ran: 1 })
 })
 
 test('a dismissed question counts as stop', async ($, on) => {
@@ -198,6 +220,36 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect((await ui.find({ type: 'Button', key: 'project' }))?.props.label).toBe('移出')
     await bash()
     expect(world).toMatchObject({ asked: 0, ran: 2 })
+    await ui.unmount()
+  })
+
+  test(`turning the guard off in the pane lets the held call go ahead (${surface})`, async ($, on) => {
+    const { world, usage, bash } = await start([$, on])
+    world.pick = 'away'
+    usage(95)
+    const held = bash()
+    const ui = await $.ui.mount({
+      plugin: 'usage-guard',
+      component: 'Pane',
+      requestId: 'usage-guard',
+      surface,
+      props: {
+        title: '用量守卫',
+        isFocused: false,
+        bodyColumns: 60,
+        placement: 'dock',
+        scroll: { offset: 0, bodyRows: 20 },
+        view: {},
+      },
+    })
+    expect((await ui.find({ type: 'Button', key: 'power' }))?.props.label).toBe('关闭')
+    await ui.press({ key: 'power' })
+    await held
+    expect(world).toMatchObject({ asked: 1, ran: 1 })
+    expect((await ui.find({ type: 'Text', text: /●/ }))?.text).toContain('已关闭')
+    expect((await ui.find({ type: 'Button', key: 'power' }))?.props.label).toBe('开启')
+    await bash()
+    expect(world).toMatchObject({ asked: 1, ran: 2 }) // off: no new question
     await ui.unmount()
   })
 }

@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Config, Release, Usage } from '../types'
 
 const PANE = 'usage-guard'
-const DEFAULTS: Config = { threshold: 90, step: 5, dirs: [], sessions: [] }
+const DEFAULTS: Config = { enabled: true, threshold: 90, step: 5, dirs: [], sessions: [] }
 // Claude Code's own model responses carry the weekly (all models) usage in these headers.
 const UTILIZATION = 'anthropic-ratelimit-unified-7d-utilization'
 const RESET = 'anthropic-ratelimit-unified-7d-reset'
@@ -56,6 +56,7 @@ function sessionState(s: {
   isDirAllowed: boolean
   now: number
 }): { label: string; tone: Tone; detail: string } {
+  if (!s.config.enabled) return { label: '已关闭', tone: 'subtle', detail: '守卫已关闭，所有会话都不会拦截' }
   if (s.isSessionAllowed) return { label: '白名单', tone: 'subtle', detail: '本会话在白名单里，不会拦截' }
   if (s.isDirAllowed) return { label: '白名单', tone: 'subtle', detail: '本项目在白名单里，不会拦截' }
   if (s.usage === undefined) {
@@ -103,6 +104,8 @@ async function change<T>($: EngineInterface, key: string, initial: T, edit: (old
 const editConfig = ($: EngineInterface, edit: (old: Config) => Config) =>
   change($, 'config', DEFAULTS, old => edit({ ...DEFAULTS, ...old }))
 
+const setEnabled = ($: EngineInterface, enabled: boolean) => editConfig($, c => ({ ...c, enabled }))
+
 // This session's own latest reading is fresher than what the store holds from any session.
 async function currentUsage($: EngineInterface, latest: Usage | undefined) {
   return latest ?? ((await $.store.get('usage')) as Usage | undefined)
@@ -148,16 +151,18 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'usage-guard',
-      description: '打开用量守卫面板；threshold <N> 设阈值',
-      argumentHint: '[threshold <N>]',
+      description: '打开用量守卫面板；on/off 开关守卫；threshold <N> 设阈值',
+      argumentHint: '[on | off | threshold <N>]',
       immediate: true,
     })
-    // Once a minute: when a question has waited past the weekly reset, let the held calls
-    // run as if the user had said go on. Nothing is added to the conversation.
+    // Once a minute: when a question has waited past the weekly reset, or the guard was
+    // turned off (from any session), let the held calls run as if the user had said go on.
+    // Nothing is added to the conversation.
     $.clock.every(CHECK_EVERY, () => {
       void (async () => {
         if (releaseHeld === undefined || askingUntil === undefined) return
-        if ((await $.clock.now()) >= askingUntil) releaseHeld()
+        const isOff = !(await getConfig($)).enabled
+        if (isOff || (await $.clock.now()) >= askingUntil) releaseHeld()
       })().catch(() => undefined)
     })
     return next(e)
@@ -194,10 +199,11 @@ export const register: Register = on => {
     if (e.tool === 'AskUserQuestion' || next.origin.plugin === $.plugin.name) return next(e)
     // Nobody to ask where nothing draws: a claude -p run or an Agent SDK app.
     if ((await $.session.surfaces()).length === 0) return next(e)
+    const config = await getConfig($)
+    if (!config.enabled) return next(e)
     const usage = await currentUsage($, latest)
     const now = await $.clock.now()
     if (usage === undefined || now >= usage.resetsAt) return next(e)
-    const config = await getConfig($)
     if (usage.utilization < config.threshold) return next(e)
     const session = await $.session.id()
     if (config.sessions.includes(session) || isUnder(await $.session.root(), config.dirs)) {
@@ -225,6 +231,12 @@ export const register: Register = on => {
 
   on('command.run', { command: 'usage-guard' }, async ($, e) => {
     const [verb, value] = e.args.trim().split(/\s+/)
+    if (verb === 'on' || verb === 'off') {
+      await setEnabled($, verb === 'on')
+      if (verb === 'off') releaseHeld?.() // a call held in this session goes ahead now
+      $.ui.toast(verb === 'on' ? '用量守卫已开启' : '用量守卫已关闭，所有会话都不会拦截')
+      return {}
+    }
     if (verb === 'threshold') {
       const n = Number(value)
       if (!(n > 0 && n <= 100)) {
@@ -325,6 +337,25 @@ export const register: Register = on => {
             {state.detail}
             {usage ? ` · ${untilReset(usage.resetsAt, now)}` : ''}
           </Text>
+        </Box>
+
+        <Box flexDirection="column" gap={1}>
+          <Text size="footnote" color="subtle">
+            守卫
+          </Text>
+          <Box justifyContent="space-between" alignItems="center" gap={2}>
+            <Text color={config.enabled ? 'success' : 'subtle'}>
+              {config.enabled ? '已开启：到阈值会先问你' : '已关闭：所有会话都不会拦截'}
+            </Text>
+            <Button
+              key="power"
+              label={config.enabled ? '关闭' : '开启'}
+              onPress={async () => {
+                await setEnabled($, !config.enabled)
+                if (config.enabled) releaseHeld?.() // turned off: a call held here goes ahead now
+              }}
+            />
+          </Box>
         </Box>
 
         <Box flexDirection="column" gap={1}>

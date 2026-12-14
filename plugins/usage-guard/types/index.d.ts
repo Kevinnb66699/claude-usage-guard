@@ -1,5 +1,7 @@
 /** Shared by every session through `$.store` under the key `config`. */
 export type Config = {
+  /** The master switch: false and no session is ever asked. */
+  enabled: boolean
   /** Ask before tool calls once weekly usage reaches this percentage. */
   threshold: number
   /** After the user lets a session go on, ask again only once usage has risen this many points. */
